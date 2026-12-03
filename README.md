@@ -17,5 +17,5 @@ This is a buildless static site. Publish this folder as the website root. Google
 
 Source commit: 51164255176ebd93d418a5676a04891aa5aa2ae6
 ## Guidance & Mentoring form (`mentoring/`)
-- Emails each request to sara@sarajenkins.com through FormSubmit, then redirects to `mentoring/thank-you/`.
+- Emails each request to Sara through FormSubmit. It moves to `mentoring/thank-you/` only after FormSubmit confirms the email was accepted (waiting up to 20 seconds); otherwise the visitor stays on the form with their answers and a message pointing to Instagram/Facebook. The speaker form (`speak/`) works the same way.
 - Also logs to the "Guidance & Mentoring" tab of the "Sara Jenkins – Speaker Inquiries" Google Sheet, through the same Apps Script web app as the speaker form. The hidden `form=mentoring` field routes the row to that tab; speaker inquiries still go to the first tab.
