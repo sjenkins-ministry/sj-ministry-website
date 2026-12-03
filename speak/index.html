@@ -35,6 +35,9 @@
     .hidden{position:absolute;left:-9999px}
     .button{display:inline-flex;align-items:center;justify-content:center;min-height:52px;padding:0 32px;border:1px solid var(--rose);font:600 .78rem var(--sans);letter-spacing:.12em;text-transform:uppercase;background:var(--rose);color:var(--deep);cursor:pointer;transition:.2s}
     .button:hover{transform:translateY(-2px);background:var(--rose-deep);border-color:var(--rose-deep);color:white}
+    .form-status{margin:22px 0 0;padding:16px 18px;border-left:3px solid var(--rose-deep);background:var(--blush);font-size:.95rem;line-height:1.6}
+    .form-status a{text-decoration:underline;color:#8e5e68}
+    .button:disabled{opacity:.75;cursor:wait;transform:none}
     .closing-note{max-width:720px;margin:28px auto 0;text-align:center;color:#6f6468;font-size:.95rem}
     footer{background:#2d282a;color:#ddd1d4;padding:36px clamp(24px,7vw,110px);display:flex;justify-content:space-between;gap:20px;align-items:center;font-size:.86rem}
     .footer-brand{font-family:var(--serif);font-size:1.25rem;color:white}
@@ -75,6 +78,7 @@
           <div class="field full"><label for="details">Additional Details</label><textarea id="details" name="additional-details" placeholder="Anything else you'd like to share?"></textarea></div>
         </div>
         <button class="button" type="submit">Send Speaker Inquiry</button>
+        <div id="form-status" class="form-status" role="alert" hidden></div>
       </form>
       <p class="closing-note">Each invitation is prayerfully considered, and we look forward to connecting with you.</p>
     </section>
@@ -85,18 +89,42 @@
     // Logs each inquiry to the "Sara Jenkins – Speaker Inquiries" Google Sheet via its Apps Script web app.
     const SHEET_WEBHOOK_URL = 'https://script.google.com/macros/s/AKfycbxFvAlw-7IjOhwWb4q4Ppw48uc-H-45PJdTyhukbJR4HTqKcgqi76BFg8F4PaJHKIqB/exec';
     // The email goes through FormSubmit's AJAX endpoint in the background, so visitors never see a FormSubmit page.
-    // keepalive lets the request finish even after we move on to the thank-you page.
+    // The thank-you page only appears once FormSubmit answers that the email was accepted. If it says no, can't be
+    // reached, or takes longer than MAX_WAIT_MS, the visitor stays on this page with their answers and a message.
     const FORMSUBMIT_AJAX_URL = 'https://formsubmit.co/ajax/65e0b86766fe62179ccb960bd7daefac';
     const THANK_YOU_URL = '/thank-you/';
-    const MAX_WAIT_MS = 4000;
-    document.getElementById('speaker-inquiry').addEventListener('submit', function (e) {
+    const MAX_WAIT_MS = 20000;
+    const STILL_SENDING_MS = 6000;
+    const form = document.getElementById('speaker-inquiry');
+    const button = form.querySelector('button[type="submit"]');
+    const statusBox = document.getElementById('form-status');
+    const BUTTON_LABEL = button.textContent;
+    let sending = false;
+    let lastSheetKey = '';
+    const goToThankYou = function () { window.location.replace(THANK_YOU_URL); };
+    const showProblem = function (reason) {
+      const lead = reason === 'timeout'
+        ? 'This is taking longer than expected, and we couldn\u2019t confirm that your inquiry reached Sara.'
+        : 'We couldn\u2019t confirm that your inquiry reached Sara.';
+      statusBox.innerHTML = '<strong>' + lead + '</strong> Your answers are still filled in above, so you can press the button to try again in a minute. ' +
+        'If it still doesn\u2019t go through, please send Sara a message on ' +
+        '<a href="https://www.instagram.com/saramjenkins7/" target="_blank" rel="noopener noreferrer">Instagram</a> or ' +
+        '<a href="https://www.facebook.com/share/1LiRqxjws6/?mibextid=wwXIfr" target="_blank" rel="noopener noreferrer">Facebook</a>.';
+      statusBox.hidden = false;
+      button.disabled = false;
+      button.textContent = BUTTON_LABEL;
+      sending = false;
+      statusBox.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    };
+    form.addEventListener('submit', function (e) {
       e.preventDefault();
-      const form = this;
-      const button = form.querySelector('button[type="submit"]');
-      const done = function () { window.location.href = THANK_YOU_URL; };
-      if (form.elements['_honey'].value) { done(); return; }
+      // Ignore extra clicks while a submission is already on its way, so one click sends one email.
+      if (sending) return;
+      if (form.elements['_honey'].value) { goToThankYou(); return; }
+      sending = true;
       button.disabled = true;
-      button.textContent = 'Sending…';
+      button.textContent = 'Sending\u2026';
+      statusBox.hidden = true;
       const val = function (n) { const el = form.elements[n]; return el && el.value ? String(el.value).trim() : ''; };
       // A timestamp makes every subject unique, so Gmail gives each submission its own email instead of one thread.
       const stamp = new Date().toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
@@ -107,14 +135,37 @@
       if (val('event-location')) subjectParts.push(val('event-location'));
       form.elements['_subject'].value = subjectParts.join(' · ') + ' [' + stamp + ']';
       const data = new URLSearchParams(new FormData(form));
-      try { if (SHEET_WEBHOOK_URL) navigator.sendBeacon(SHEET_WEBHOOK_URL, data); } catch (err) { /* never block the email */ }
+      const sheetData = data;
+      // Log to the Sheet once per set of answers, so pressing "try again" doesn't add a duplicate row.
+      // (The Sheet is logged even if the email fails, which keeps a backup copy of the inquiry.)
+      const sheetKey = new URLSearchParams(sheetData);
+      sheetKey.delete('_subject');
+      if (sheetKey.toString() !== lastSheetKey) {
+        try { if (SHEET_WEBHOOK_URL) navigator.sendBeacon(SHEET_WEBHOOK_URL, sheetData); } catch (err) { /* never block the email */ }
+        lastSheetKey = sheetKey.toString();
+      }
+      const controller = new AbortController();
+      const timer = setTimeout(function () { controller.abort(); }, MAX_WAIT_MS);
+      const slowTimer = setTimeout(function () { button.textContent = 'Still sending\u2026'; }, STILL_SENDING_MS);
+      const finish = function () { clearTimeout(timer); clearTimeout(slowTimer); };
       let request;
       try {
-        request = fetch(FORMSUBMIT_AJAX_URL, { method: 'POST', body: data, headers: { Accept: 'application/json' }, keepalive: true });
-      } catch (err) { form.submit(); return; }
-      // Move on as soon as FormSubmit answers, or after MAX_WAIT_MS at most (keepalive keeps the request going).
-      const timer = setTimeout(done, MAX_WAIT_MS);
-      request.then(done, function () { clearTimeout(timer); form.submit(); });
+        request = fetch(FORMSUBMIT_AJAX_URL, { method: 'POST', body: data, headers: { Accept: 'application/json' }, signal: controller.signal });
+      } catch (err) { finish(); showProblem('network'); return; }
+      request
+        .then(function (res) {
+          return res.json().catch(function () { return {}; }).then(function (json) { return { ok: res.ok, json: json || {} }; });
+        })
+        .then(function (result) {
+          finish();
+          // FormSubmit answers {"success":"true", ...} when it has accepted the email. Anything else is not a confirmation.
+          const success = result.json.success;
+          if (result.ok && (success === true || success === 'true')) goToThankYou();
+          else showProblem('rejected');
+        }, function (err) {
+          finish();
+          showProblem(controller.signal.aborted ? 'timeout' : 'network');
+        });
     });
   </script>
 </body>
