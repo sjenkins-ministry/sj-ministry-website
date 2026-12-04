@@ -102,14 +102,8 @@
     let sending = false;
     let lastSheetKey = '';
     const goToThankYou = function () { window.location.replace(THANK_YOU_URL); };
-    const showProblem = function (reason) {
-      const lead = reason === 'timeout'
-        ? 'This is taking longer than expected, and we couldn\u2019t confirm that your inquiry reached Sara.'
-        : 'We couldn\u2019t confirm that your inquiry reached Sara.';
-      statusBox.innerHTML = '<strong>' + lead + '</strong> Your answers are still filled in above, so you can press the button to try again in a minute. ' +
-        'If it still doesn\u2019t go through, please send Sara a message on ' +
-        '<a href="https://www.instagram.com/saramjenkins7/" target="_blank" rel="noopener noreferrer">Instagram</a> or ' +
-        '<a href="https://www.facebook.com/share/1LiRqxjws6/?mibextid=wwXIfr" target="_blank" rel="noopener noreferrer">Facebook</a>.';
+    const showProblem = function () {
+      statusBox.textContent = 'Could not send. Please try again.';
       statusBox.hidden = false;
       button.disabled = false;
       button.textContent = BUTTON_LABEL;
